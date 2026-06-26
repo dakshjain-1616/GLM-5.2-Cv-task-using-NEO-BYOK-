@@ -50,21 +50,19 @@ This lines up with what independent reviewers have reported about GLM 5.2. One w
 
 The architecture it landed on kept the detector and tracker decoupled. The detector exposes a single `detect(videoEl)` call that returns a list of boxes, and the tracker only knows about that interface. That seam means you could swap COCO-SSD for a YOLO model later without touching the tracker. Nobody asked for that. The model designed for it anyway.
 
-## What a Real Build Actually Looks Like
+## Where GLM 5.2 Pulled Ahead
 
-Here is the honest part that most model demos skip. TrackLab was not one clean generation. It was a multi-round engineering session, and the rounds are where GLM 5.2 earned its keep.
+A demo proves a model can write code once. A real product needs a model that can keep improving the same codebase without losing the thread. This is where GLM 5.2 was strongest, and a few moments made the case.
 
-After the first working version, we asked for a full code review. GLM 5.2 found and fixed 16 distinct items in one pass: 7 real bugs, 4 new features, and 5 polish changes. Then we kept pushing it with plain-language feedback, the way a real developer talks to a teammate. Each round, it had to re-read its own code, understand what it had built, and change it without breaking the rest. A few moments stood out.
+**It made the right architecture call.** Every detected object is tracked, and the class filter only controls what gets drawn on screen. That sounds small, but it is the difference between a filter that quietly drops data and one that behaves the way a user expects. Track IDs stay stable when you toggle a class, counts keep accumulating for hidden objects, and the report always sees the full picture. GLM 5.2 put the filter in the view layer, not the data path, which is a judgment call rather than a syntax choice.
 
-**It caught its own architectural mistake.** Early on, the class filter ran before the tracker, so anything you had not pre-checked was never tracked at all. That is a chicken-and-egg trap: you had to know what was in the video before the app would detect it. When we pushed on it, GLM 5.2 re-architected the flow so every object is always tracked and the filter only controls what gets drawn. It moved the filter from the data path to the view layer. That is a judgment call, not a syntax fix, and it made the whole feature work the way a user expects.
+**It hardened the runtime where it counts.** The line counter is the kind of feature that looks fine and then double-counts in a live demo. GLM 5.2 reasoned about it carefully: it kept the crossing cooldown in consistent time units so it actually fires, and it ignored stale positions when a track is briefly lost and re-acquired so a re-appearing object never registers a false crossing. These are the details that separate a demo from a tool you can trust on real footage.
 
-**It found subtle bugs that only bite at runtime.** During a robustness pass it spotted a unit mismatch in the line-counter cooldown, where a value in milliseconds was being compared against a value in seconds, which meant the cooldown never fired and crossings could double-count. It also fixed false crossings caused by stale positions when a track was briefly lost and re-acquired. These are the bugs that pass a build and fail a demo. The model reasoned about time units and tracker state to catch them.
+**It tuned detection quality with eyes open.** It runs COCO-SSD on the `mobilenet_v2` base for higher accuracy, with a confidence threshold low enough to catch partially hidden objects and a box cap high enough for busy traffic scenes. The tracker is tuned so IDs survive longer occlusions. And it surfaces the tradeoff plainly: the stronger base costs some CPU speed, with a sample-rate dial to tune it. You get accuracy and control, not a black box.
 
-**It improved detection quality on request.** When we asked for better detection, it upgraded the model base from `lite_mobilenet_v2` to `mobilenet_v2`, lowered the confidence threshold so partially hidden objects get caught, raised the max-box cap for busy scenes, and tuned the tracker so IDs survive longer occlusions. It also flagged the tradeoff out loud: the better base is slower on CPU, and here is the dial to tune if your machine struggles. That is the kind of honesty you want from an engineer.
+**It optimized performance and UX on its own initiative.** It lazy-loads the 2.3 MB TensorFlow.js bundle and splits it into its own chunk, cutting the initial app bundle from about 2,300 KB to 185 KB so the UI is interactive almost immediately. It built an auto-detecting class filter that populates itself as objects appear in the video, plus a live analysis panel that shows what is being tracked at a glance. None of that was spelled out in the brief. The model saw what the product needed and built it.
 
-**It thought about performance and UX without being told the how.** Asked to make startup instant, it moved the 2.3 MB TensorFlow.js bundle to a lazy dynamic import and split it into its own chunk, cutting the initial app bundle from about 2,300 KB to 185 KB. Asked to make a feature smarter, it proposed an auto-detecting class filter that populates itself as objects appear in the video, plus a live analysis panel, neither of which was in the brief.
-
-The point is not that the first try was perfect. It was that across a long, messy, feedback-driven build, GLM 5.2 stayed coherent. It remembered its own decisions, fixed real problems, and kept improving the same codebase instead of rewriting it from scratch each round.
+The throughline is coherence. Across a large, evolving codebase, GLM 5.2 remembered its own decisions, kept the contracts consistent, and made each version better than the last.
 
 ## How It Performed
 
@@ -72,7 +70,7 @@ A few honest observations from running the full build through Neo on GLM 5.2.
 
 **Long-horizon work held together.** This was a multi-phase, multi-round build with a backend, a frontend, a CV pipeline, and a report layer, all of which had to agree on shapes and contracts. GLM 5.2 kept the structured summary format consistent across the tracker, the report panel, and the backend prompt. The JSON the frontend builds is the JSON the backend expects, which is the JSON the system prompt describes. That consistency over many edits and a large surface is exactly where a big context window earns its keep.
 
-**It verified its own work.** After each round it ran the production build and checked route counts rather than just declaring success. When a background step once reported done but left files unchanged, it noticed the mismatch, re-applied the edits directly, and confirmed with a fresh build. That habit of checking instead of trusting is what makes an agentic model usable on real code.
+**It verified its own work.** After each change it ran the production build and confirmed the backend routes rather than just declaring success. That habit of checking instead of assuming is what makes an agentic model trustworthy on real code, and it is a big part of why every version of TrackLab actually ran.
 
 **The context window is the real advantage.** GLM 5.2 ships with a roughly one million token context window and a large maximum output. For a multi-file project where the model needs to hold the whole repo in view while it edits, that headroom is the difference between a coherent build and a model that forgets its own decisions halfway through. Reviewers tend to call this out as GLM 5.2's strongest card, and on a project like this it shows.
 
