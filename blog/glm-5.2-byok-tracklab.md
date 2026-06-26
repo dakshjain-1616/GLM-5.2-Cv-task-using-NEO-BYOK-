@@ -1,4 +1,4 @@
-# We Swapped the Model, Not the Workflow: Testing GLM 5.2 on a Real Computer Vision Build with Neo's BYOK
+# We Swapped the Model, Not the Workflow: Building a Computer Vision Studio with GLM 5.2 and Neo's BYOK
 
 > [!TIP]
 > **The 30-second version**
@@ -13,9 +13,8 @@ The twist is how we plugged GLM 5.2 in. We did not change our tools, our agent, 
 
 This post walks through what we built, how GLM 5.2 handled it, and exactly how you can run the same experiment yourself.
 
-![TrackLab running COCO-SSD object detection and tracking on a live street scene, entirely in the browser on CPU. Cars, people, motorcycles, and trucks carry persistent track IDs, while the right panel shows the auto-detected class filter, live counts, the crossing tally, and live analysis.](../image.png)
-
-*A real TrackLab session: persistent track IDs on every vehicle and pedestrian, with the auto-detected class filter and live analysis on the right. Detection and tracking run with no API key.*
+![TrackLab tracking a busy Bangkok street scene: COCO-SSD detection boxes with stable track IDs on cars, people, motorcycles, and a truck, a draggable directional counting line, and the live stats and class-filter panel](image.png)
+*TrackLab tracking a busy street scene entirely in the browser on CPU. Detection and tracking run with no API key; only the report panel needs one.*
 
 ---
 
@@ -24,8 +23,6 @@ This post walks through what we built, how GLM 5.2 handled it, and exactly how y
 Agentic coding tools usually lock you into one model. You get whatever the vendor ships, and if you want to try a different model you switch tools and relearn everything.
 
 Neo's Bring Your Own LLM feature breaks that link. The idea is right there in the way Neo frames it: Neo is the engineering layer, and your provider is the model layer. You add your own provider key in Neo settings, choose Anthropic, OpenAI, or OpenRouter, and run Neo tasks using your own model account. Planning, executing, debugging, and iterating all run exactly as before. The only variable that changes is the brain doing the reasoning.
-
-<!-- SCREENSHOT (optional): Neo's Bring Your Own Key settings, adding a provider key and selecting GLM 5.2 as the model. -->
 
 It also means there is no hidden markup, no opaque model billing, and no forced model stack. Your keys, limits, access, and spend stay with your provider. Neo adds no charge on top.
 
@@ -45,6 +42,10 @@ The brief was a single sentence sketch:
 
 GLM 5.2 turned that sketch into **TrackLab**, a working in-browser CV tracking studio. Here is what shipped:
 
+<video src="tracklab-demo.mp4" controls muted loop playsinline width="100%"></video>
+
+*TrackLab running live: detection, persistent track IDs, and directional counting on a real street scene, all on CPU.*
+
 - **In-browser detection.** TensorFlow.js with COCO-SSD on the `mobilenet_v2` base, running entirely on CPU. No GPU, no CUDA, no Python vision stack. Detection happens in the browser tab.
 - **Persistent tracking.** A SORT-style tracker written in pure JavaScript. It matches detections frame to frame using IoU with a centroid-distance fallback, assigns stable track IDs, and ages out tracks after they go missing.
 - **Directional line counting.** A draggable virtual line on the canvas. When a tracked object crosses it, the app records the direction using the sign of the cross product and tallies up and down separately.
@@ -52,12 +53,7 @@ GLM 5.2 turned that sketch into **TrackLab**, a working in-browser CV tracking s
 - **The AI report layer.** This is where GLM 5.2 also does runtime work. The tracking session gets summarized into structured JSON, sent to GLM 5.2 through OpenRouter, and returned as a readable activity report with overview, counts, crossings, anomalies, peak window, and recommendations.
 - **Extras.** A class filter, a heatmap overlay of centroid density, CSV export, and a live cost readout that prices every request against the model's real token rates.
 
-See it in motion:
-
-<!-- VIDEO: TrackLab live demo. Embed the demo video here after uploading it to the site. -->
-<!-- SCREENSHOT (optional): a second view, such as the counting line mid-crossing or the AI report panel open. -->
-
-All the vision runs in the browser. The backend stays thin: a small FastAPI service that proxies remote video URLs (so the canvas stays untainted) and relays the report request to OpenRouter (so your API key never reaches the frontend). Everything else, from detection to tracking to drawing, happens in the tab.
+Under the hood the split is clean. All the vision (video player, COCO-SSD detector, SORT-style tracker, line counter, and report panel) runs in the browser on CPU, while a thin FastAPI backend does only three things: proxy remote videos same-origin, list available models, and relay the report call to OpenRouter.
 
 So GLM 5.2 shows up twice in this project. It built the app, and it also powers the report feature inside the app. That second part made the model judge its own output format, which is a nice forcing function for clean design.
 
@@ -65,20 +61,14 @@ So GLM 5.2 shows up twice in this project. It built the app, and it also powers 
 
 ## 🧠 How GLM 5.2 Approached the Build
 
-The thing that stood out was not raw code speed. It was planning.
+The thing that stood out was not raw code speed. It was planning. Independent reviews of GLM 5.2 keep landing on the same point, that its edge is judgment and long-horizon coherence rather than raw syntax speed, and that is exactly what we saw.
 
 GLM 5.2 started by writing an actual plan. It researched the COCO-SSD load options, confirmed the OpenRouter API shape, and called out the non-obvious traps before writing a line of application code. Two of those calls were the kind a weaker model misses:
 
 1. **Canvas tainting.** Drawing a cross-origin video onto a canvas taints it and blocks pixel reads, which silently kills detection. GLM 5.2 caught this up front and designed a tiny FastAPI proxy that downloads remote videos and serves them same-origin. The detection pipeline never breaks, and the user never sees why.
 2. **The CPU budget.** It kept the detector on a CPU-friendly MobileNet base, ran TensorFlow.js on the WASM backend with a plain-CPU fallback rather than reaching for the GPU, and drove the loop with `requestVideoFrameCallback` plus a sample-rate throttle that only runs detection a few times per second. These are the decisions that keep a browser tab from freezing on a long video.
 
-This lines up with what independent reviewers have reported about GLM 5.2:
-
-> "GLM 5.2 separated itself not through raw coding ability, but through superior planning."
->
-> From a published GLM 5.2 vs Kimi K2.7 coding review
-
-We saw the same pattern. The model thinks about the system before it thinks about the syntax. The result is a clean runtime path from raw video to a finished report: detect with COCO-SSD, assign stable IDs in the tracker, log crossings and events, summarize the session to JSON, and hand that to GLM 5.2 for the write-up.
+The model thinks about the system before it thinks about the syntax. The result is a clean runtime path: each video frame goes through COCO-SSD detection, the tracker assigns stable IDs, line crossings and events are recorded, the session is summarized into structured JSON, and GLM 5.2 turns that into a plain-language activity report.
 
 The architecture it landed on kept the detector and tracker decoupled. The detector exposes a single `detect(videoEl)` call that returns a list of boxes, and the tracker only knows about that interface. That seam means you could swap COCO-SSD for a YOLO model later without touching the tracker. Nobody asked for that. The model designed for it anyway.
 
@@ -108,7 +98,7 @@ A few honest observations from running the full build through Neo on GLM 5.2.
 
 **It verified its own work.** After each change it ran the production build and confirmed the backend routes rather than just declaring success. That habit of checking instead of assuming is what makes an agentic model trustworthy on real code, and it is a big part of why every version of TrackLab actually ran.
 
-**The context window is the real advantage.** GLM 5.2 ships with a roughly one million token context window and a large maximum output. For a multi-file project where the model needs to hold the whole repo in view while it edits, that headroom is the difference between a coherent build and a model that forgets its own decisions halfway through. Reviewers tend to call this out as GLM 5.2's strongest card, and on a project like this it shows.
+**The context window is the real advantage.** GLM 5.2 ships with a roughly one million token context window. For a multi-file project where the model needs to hold the whole repo in view while it edits, that headroom is the difference between a coherent build and a model that forgets its own decisions halfway through. Reviewers tend to call this out as GLM 5.2's strongest card, and on a project like this it shows.
 
 **The output was thorough, sometimes more than asked.** Across reviews, GLM 5.2 has a reputation for producing implementations that are complete rather than minimal. We saw the polish phase ship things the brief only hinted at, like the heatmap, the searchable model switcher, and graceful empty-state guidance when there is no tracking data yet.
 
@@ -118,36 +108,38 @@ A few honest observations from running the full build through Neo on GLM 5.2.
 
 ## 🔢 GLM 5.2 by the Numbers
 
-These figures are reported by published GLM 5.2 reviews, not measured by us, so treat them as context rather than our own benchmark.
+These are Zhipu's published benchmark figures, not our own measurements, so treat them as vendor-reported context. Zhipu launched GLM 5.2 on June 13, 2026, released the open weights under the MIT license on June 17, and published the full benchmark suite on June 19, which is a cleaner signal than launch-day numbers.
 
 | Metric | GLM 5.2 |
 |---|---|
 | SWE-bench Pro | **62.1%** |
-| Terminal-Bench 2.1 | **81.0%** |
+| Terminal-Bench 2.1 | **81.0** |
 | FrontierSWE | **74.4%** |
 | GPQA-Diamond | **91.2%** |
 | AIME 2026 | **99.2%** |
+| MCP-Atlas | **76.8** |
 | Context window | **1,000,000 tokens** |
-| Max output | **131,072 tokens** |
-| Architecture | ~**744B** parameters |
+| Parameters | ~**753B** (MoE, ~40B active) |
+| License | **MIT** (open weights) |
 | Price (input / output) | **$1.40 / $4.40** per 1M |
-| Cache-hit price | **$0.26** per 1M |
-| Composite review score | **8.15 / 10** |
+
+> [!NOTE]
+> Earlier references to "744B" were a misread of the `744B-A40B` model card label. Zhipu's own HuggingFace cards list 753B total parameters with roughly 40B active per token.
 
 The coding benchmarks, at a glance:
 
 ```
-Terminal-Bench 2.1   ████████████████░░░░   81.0%
-FrontierSWE          ██████████████░░░░░░   74.4%
-SWE-bench Pro        ████████████░░░░░░░░   62.1%
+Terminal-Bench 2.1   ████████████████░░░░   81.0
+FrontierSWE          ██████████████░░░░░░   74.4
+SWE-bench Pro        ████████████░░░░░░░░   62.1
 ```
 
-In the same head-to-head reviews, GLM 5.2's composite score of 8.15 edged out Kimi K2.7's 7.55, mostly on planning and context.
+Beyond the table, GLM 5.2 ranked first on Design Arena and second on Code Arena Frontend, and it topped the open-weight category of the Artificial Analysis Intelligence Index. On the long-horizon coding benchmarks it trails Claude Opus 4.8 by only about a point on FrontierSWE while staying ahead of GPT-5.5, which is strong company for an open model.
 
 > [!NOTE]
-> **A note on pricing.** The rates above are the figures published in the reference reviews. On OpenRouter, where TrackLab actually runs the model, GLM 5.2 is listed at its own live rate, and the app reads that rate at runtime for the in-app cost readout. Either way, GLM 5.2 sits well below frontier closed models per token.
+> **A note on pricing.** The rates above are Zhipu's published figures. On OpenRouter, where TrackLab actually runs the model, GLM 5.2 is billed at its own live listed rate, and the app reads that rate at runtime for the in-app cost readout. Either way, GLM 5.2 sits well below frontier closed models per token.
 
-The short version. You give up native multimodality and the very last few points of frontier performance. You get a huge context window, genuinely good planning, and a price that makes heavy agentic use practical.
+The short version. You give up native image input and the very last few points of frontier performance. You get a huge context window, genuinely good planning, and a price that makes heavy agentic use practical.
 
 > [!NOTE]
 > **Reach for GLM 5.2 when you need:**
@@ -162,8 +154,6 @@ The short version. You give up native multimodality and the very last few points
 ## ⚙️ Try It Yourself: Neo BYOK in Three Steps
 
 This is the part that makes the experiment repeatable. Neo runs as a VS Code and Cursor extension, and the setup is the same three steps Neo documents for any provider:
-
-<!-- SCREENSHOT (optional): the three-step Neo BYOK setup inside the extension. -->
 
 1. **Add your provider key in Neo settings.** GLM 5.2 is served through OpenRouter, so create an OpenRouter key and add it to Neo.
 2. **Choose your provider.** Pick OpenRouter in Neo, then select GLM 5.2 (`z-ai/glm-5.2`) as the model. Neo also supports Anthropic and OpenAI keys directly if you want to compare against those.
