@@ -13,6 +13,10 @@ The twist is how we plugged GLM 5.2 in. We did not change our tools, our agent, 
 
 This post walks through what we built, how GLM 5.2 handled it, and exactly how you can run the same experiment yourself.
 
+![TrackLab running COCO-SSD object detection and tracking on a live street scene, entirely in the browser on CPU. Cars, people, motorcycles, and trucks carry persistent track IDs, while the right panel shows the auto-detected class filter, live counts, the crossing tally, and live analysis.](../image.png)
+
+*A real TrackLab session: persistent track IDs on every vehicle and pedestrian, with the auto-detected class filter and live analysis on the right. Detection and tracking run with no API key.*
+
 ---
 
 ## 🔑 The Idea Behind BYOK
@@ -21,17 +25,7 @@ Agentic coding tools usually lock you into one model. You get whatever the vendo
 
 Neo's Bring Your Own LLM feature breaks that link. The idea is right there in the way Neo frames it: Neo is the engineering layer, and your provider is the model layer. You add your own provider key in Neo settings, choose Anthropic, OpenAI, or OpenRouter, and run Neo tasks using your own model account. Planning, executing, debugging, and iterating all run exactly as before. The only variable that changes is the brain doing the reasoning.
 
-```mermaid
-flowchart LR
-  subgraph Neo["Neo · engineering layer · unchanged"]
-    direction LR
-    P[Plan] --> E[Edit] --> T[Tools] --> V[Verify]
-  end
-  V --> K{"Your key · BYOK"}
-  K ==> G["GLM 5.2"]
-  K -. swap .-> A["Anthropic"]
-  K -. swap .-> O["OpenAI"]
-```
+<!-- SCREENSHOT (optional): Neo's Bring Your Own Key settings, adding a provider key and selecting GLM 5.2 as the model. -->
 
 It also means there is no hidden markup, no opaque model billing, and no forced model stack. Your keys, limits, access, and spend stay with your provider. Neo adds no charge on top.
 
@@ -58,43 +52,12 @@ GLM 5.2 turned that sketch into **TrackLab**, a working in-browser CV tracking s
 - **The AI report layer.** This is where GLM 5.2 also does runtime work. The tracking session gets summarized into structured JSON, sent to GLM 5.2 through OpenRouter, and returned as a readable activity report with overview, counts, crossings, anomalies, peak window, and recommendations.
 - **Extras.** A class filter, a heatmap overlay of centroid density, CSV export, and a live cost readout that prices every request against the model's real token rates.
 
-Here is roughly what that looks like on screen:
+See it in motion:
 
-<!-- Swap this ASCII mock for a real screenshot after running `bash start.sh` locally. -->
-```
-┌──────────────────────────────────────────────┬─────────────────┐
-│  TrackLab                            ◑   ⛶    │ STATS  EVENTS ▸ │
-│ ┌──────────────────────────────────────────┐ │ ┌─────────────┐ │
-│ │           [ car #7 ]     [ person #3 ]    │ │ │ FPS      12 │ │
-│ │    ░░░░░░░░░░░░╱░░░░░░░░░░░░░░░░░░░░░       │ │ │ Active    5 │ │
-│ │  [ truck #2 ]╱   ← drag the counting line │ │ │ Unique   23 │ │
-│ │    ▓▓▓▓▓▓▓▓▓╱▓▓▓▓        ↑ 14    ↓ 9       │ │ │ Cross ↑14 ↓9│ │
-│ │            [ bus #5 ]                      │ │ └─────────────┘ │
-│ └──────────────────────────────────────────┘ │  AI report ▸    │
-│  ▶  Press play to start detection             │  $0.000412      │
-└──────────────────────────────────────────────┴─────────────────┘
-```
+<!-- VIDEO: TrackLab live demo. Embed the demo video here after uploading it to the site. -->
+<!-- SCREENSHOT (optional): a second view, such as the counting line mid-crossing or the AI report panel open. -->
 
-Under the hood, the pieces fit together like this. All the vision runs in the browser, and the backend stays thin:
-
-```mermaid
-flowchart TB
-  subgraph Browser["Browser · all CV runs here · CPU only"]
-    VP["VideoPlayer<br/>video + canvas overlay"]
-    DET["COCO-SSD detector<br/>TensorFlow.js"]
-    TR["SORT-style tracker<br/>persistent IDs"]
-    LC["Line counter + Event log"]
-    RP["Report panel + cost readout"]
-    VP --> DET --> TR --> LC --> RP
-  end
-  subgraph Backend["FastAPI backend · thin"]
-    PX["POST /api/proxy-video"]
-    RL["POST /api/report"]
-    ML["GET /api/models"]
-  end
-  VP -->|remote video URL| PX
-  RP -->|structured JSON| RL -->|OpenRouter| GLM["GLM 5.2"]
-```
+All the vision runs in the browser. The backend stays thin: a small FastAPI service that proxies remote video URLs (so the canvas stays untainted) and relays the report request to OpenRouter (so your API key never reaches the frontend). Everything else, from detection to tracking to drawing, happens in the tab.
 
 So GLM 5.2 shows up twice in this project. It built the app, and it also powers the report feature inside the app. That second part made the model judge its own output format, which is a nice forcing function for clean design.
 
@@ -115,17 +78,7 @@ This lines up with what independent reviewers have reported about GLM 5.2:
 >
 > From a published GLM 5.2 vs Kimi K2.7 coding review
 
-We saw the same pattern. The model thinks about the system before it thinks about the syntax. The result is a clean runtime path from raw video all the way to a finished report:
-
-```mermaid
-flowchart LR
-  V["Video frame"] --> D["COCO-SSD<br/>detect"]
-  D --> T["Tracker<br/>assign IDs"]
-  T --> C["Line crossings<br/>+ events"]
-  C --> S["Structured<br/>JSON summary"]
-  S --> G["GLM 5.2"]
-  G --> R["Plain-language<br/>activity report"]
-```
+We saw the same pattern. The model thinks about the system before it thinks about the syntax. The result is a clean runtime path from raw video to a finished report: detect with COCO-SSD, assign stable IDs in the tracker, log crossings and events, summarize the session to JSON, and hand that to GLM 5.2 for the write-up.
 
 The architecture it landed on kept the detector and tracker decoupled. The detector exposes a single `detect(videoEl)` call that returns a list of boxes, and the tracker only knows about that interface. That seam means you could swap COCO-SSD for a YOLO model later without touching the tracker. Nobody asked for that. The model designed for it anyway.
 
@@ -210,10 +163,7 @@ The short version. You give up native multimodality and the very last few points
 
 This is the part that makes the experiment repeatable. Neo runs as a VS Code and Cursor extension, and the setup is the same three steps Neo documents for any provider:
 
-```mermaid
-flowchart LR
-  K["1 · Add provider key<br/>in Neo settings"] --> P["2 · Choose OpenRouter<br/>select GLM 5.2"] --> R["3 · Run Neo tasks<br/>on your own account"]
-```
+<!-- SCREENSHOT (optional): the three-step Neo BYOK setup inside the extension. -->
 
 1. **Add your provider key in Neo settings.** GLM 5.2 is served through OpenRouter, so create an OpenRouter key and add it to Neo.
 2. **Choose your provider.** Pick OpenRouter in Neo, then select GLM 5.2 (`z-ai/glm-5.2`) as the model. Neo also supports Anthropic and OpenAI keys directly if you want to compare against those.
