@@ -1,10 +1,18 @@
 # TrackLab — In-Browser CV Video Tracking Studio
 
+> 🤖 **Built autonomously using [NEO](https://heyneo.com) — Your Autonomous AI Engineering Agent.**
+> The plan, the code, the fixes, and these docs were all produced by NEO driving GLM 5.2 through its Bring Your Own Key feature.
+
+[![Built with NEO](https://img.shields.io/badge/Built%20autonomously%20with-NEO-10B981?style=for-the-badge)](https://heyneo.com)
+[![VS Code Extension](https://img.shields.io/badge/VS%20Code-Neo%20Extension-007ACC?style=for-the-badge&logo=visualstudiocode&logoColor=white)](https://marketplace.visualstudio.com/items?itemName=NeoResearchInc.heyneo)
+[![Cursor Extension](https://img.shields.io/badge/Cursor-Neo%20Extension-000000?style=for-the-badge&logo=cursor&logoColor=white)](https://marketplace.cursorapi.com/items/?itemName=NeoResearchInc.heyneo)
+[![Neo MCP Docs](https://img.shields.io/badge/Neo%20MCP-Docs-6E56CF?style=for-the-badge)](https://docs.heyneo.com/neo-mcp)
+
 A localhost computer-vision video tracking studio. Upload a video or paste a direct video URL, and TrackLab runs **TensorFlow.js COCO-SSD object detection** entirely in your browser (CPU-only), draws bounding boxes with **persistent track IDs** via a SORT-style IoU/centroid tracker, counts **directional line crossings**, logs events, and generates a **plain-language activity report** using **GLM 5.2** via OpenRouter.
 
 ## Features
 
-- 🎥 **In-browser detection** — TensorFlow.js COCO-SSD (`lite_mobilenet_v2`), no GPU required
+- 🎥 **In-browser detection** — TensorFlow.js COCO-SSD (`mobilenet_v2`), no GPU required
 - 🏷️ **Persistent tracking** — SORT-style IoU/centroid tracker with stable IDs across frames
 - 📊 **Live HUD** — processing FPS, active/unique counts, per-class breakdown
 - 🚦 **Class filter** — toggle which COCO classes to detect/track
@@ -143,8 +151,8 @@ tracklab/
 
 ## Notes
 
-- **CPU-only**: Uses `lite_mobilenet_v2` base + input downscaling for speed. WASM backend preferred over WebGL for CPU.
+- **CPU-only**: Uses the `mobilenet_v2` base for better accuracy on CPU. Runs on the WASM backend with a plain-CPU fallback (no WebGL/GPU).
 - **GLM 5.2**: Model ID `z-ai/glm-5.2` on OpenRouter (~$0.95/1M input, ~$3/1M output tokens, 1M context window).
 - **No torch/CUDA** anywhere — all vision runs in-browser via TensorFlow.js.
 - **Sample rate**: Adjustable from 1–30 fps. Lower rates = faster processing but choppier tracking. Default 10 fps.
-- **Tracker**: Greedy IoU matching (threshold 0.2) with centroid-distance fallback (80px). Tracks age out after 30 missed frames. Box positions are lerped (0.6 new / 0.4 old) for smooth visual rendering.
+- **Tracker**: Greedy IoU matching (threshold 0.15) with centroid-distance fallback (120px). Tracks age out after 45 missed frames. Box positions are lerped (0.6 new / 0.4 old) for smooth visual rendering.
